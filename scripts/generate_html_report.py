@@ -264,25 +264,6 @@ HTML_TEMPLATE = """
 """
 
 
-def calculate_risk_score(scan_results):
-    """Calculate overall risk score (0-100, higher is worse)"""
-    score = 0
-    
-    # Weight by severity
-    critical = scan_results.get('critical_count', 0)
-    high = scan_results.get('high_count', 0)
-    medium = scan_results.get('medium_count', 0)
-    low = scan_results.get('low_count', 0)
-    
-    score += critical * 25  # Each critical adds 25 points
-    score += high * 10      # Each high adds 10 points
-    score += medium * 3     # Each medium adds 3 points
-    score += low * 1        # Each low adds 1 point
-    
-    # Cap at 100
-    return min(score, 100)
-
-
 def get_risk_description(score):
     """Get risk description based on score"""
     if score >= 75:
@@ -397,7 +378,8 @@ def generate_html_report(scan_results, output_path='security-report.html'):
     low = scan_results.get('low_count', 0)
     total_vulns = critical + high + medium + low
     
-    risk_score = calculate_risk_score(scan_results)
+    # Use pre-computed risk score from the orchestrator if available
+    risk_score = scan_results.get('risk_score', 0)
     risk_class = get_risk_class(risk_score)
     risk_description = get_risk_description(risk_score)
     
@@ -484,6 +466,7 @@ if __name__ == "__main__":
         'project_name': 'My Application',
         'target_path': '/path/to/project',
         'files_scanned': 150,
+        'risk_score': 82,
         'critical_count': 2,
         'high_count': 5,
         'medium_count': 10,

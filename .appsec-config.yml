@@ -51,20 +51,3 @@ output:
 
   # Enable verbose output for debugging
   verbose: false
-
-# =============================================================================
-# RISK SCORING
-# =============================================================================
-risk_scoring:
-  # Weight for each severity level (used to calculate risk score 0-100)
-  weights:
-    critical: 25
-    high: 10
-    medium: 3
-    low: 1
-
-  # Risk thresholds for categorization
-  thresholds:
-    critical: 75  # Score >= 75 is critical risk
-    high: 50      # Score >= 50 is high risk
-    medium: 25    # Score >= 25 is medium risk

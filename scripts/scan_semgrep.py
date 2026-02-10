@@ -284,60 +284,6 @@ def categorize_by_severity(vulnerabilities: List[Dict]) -> Dict[str, int]:
     return counts
 
 
-def scan_with_multiple_configs(target_path: str, configs: List[str] = None) -> Dict[str, Any]:
-    """
-    Run Semgrep with multiple rule configurations for comprehensive coverage.
-
-    Args:
-        target_path: Path to scan
-        configs: List of configs to use. Default uses security-focused rulesets.
-
-    Returns:
-        Combined results from all configs
-    """
-    if configs is None:
-        # Default to comprehensive security scanning
-        configs = [
-            "auto",  # Auto-detect language and apply relevant security rules
-        ]
-
-    all_vulnerabilities = []
-    all_errors = []
-    files_scanned = set()
-
-    for config in configs:
-        result = scan_with_semgrep(target_path, config)
-
-        if result.get("success"):
-            all_vulnerabilities.extend(result.get("vulnerabilities", []))
-            files_scanned.update(result.get("paths_scanned", []))
-            if result.get("errors"):
-                all_errors.extend(result["errors"])
-        elif "not installed" not in result.get("error", ""):
-            all_errors.append({"message": result.get("error", "Unknown error"), "config": config})
-
-    # Deduplicate vulnerabilities by fingerprint
-    seen = set()
-    unique_vulns = []
-    for vuln in all_vulnerabilities:
-        fingerprint = f"{vuln['file']}:{vuln['line']}:{vuln['rule_id']}"
-        if fingerprint not in seen:
-            seen.add(fingerprint)
-            unique_vulns.append(vuln)
-
-    return {
-        "success": True,
-        "tool": "Semgrep",
-        "version": get_semgrep_version(),
-        "configs_used": configs,
-        "vulnerabilities": unique_vulns,
-        "total_issues": len(unique_vulns),
-        "severity_breakdown": categorize_by_severity(unique_vulns),
-        "files_scanned": len(files_scanned),
-        "errors": all_errors if all_errors else None
-    }
-
-
 def format_results(results: Dict) -> str:
     """Format scan results for readable output"""
     if not results.get("success"):

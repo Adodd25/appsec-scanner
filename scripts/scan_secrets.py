@@ -140,6 +140,10 @@ SKIP_FILES = {
     'scan_secrets.py',  # Contains the detection patterns themselves
 }
 
+# Maximum file size to scan (1 MB). Larger files are likely generated/binary
+# and scanning them wastes memory without useful results.
+MAX_FILE_SIZE_BYTES = 1_000_000
+
 
 def should_scan_file(file_path: Path) -> bool:
     """Determine if file should be scanned"""
@@ -153,7 +157,17 @@ def should_scan_file(file_path: Path) -> bool:
         return False
 
     # Check extension
-    return file_path.suffix.lower() in SCANNABLE_EXTENSIONS
+    if file_path.suffix.lower() not in SCANNABLE_EXTENSIONS:
+        return False
+
+    # Skip files larger than the size limit to avoid memory issues
+    try:
+        if file_path.stat().st_size > MAX_FILE_SIZE_BYTES:
+            return False
+    except OSError:
+        return False
+
+    return True
 
 
 def _redact_secret(secret: str, secret_type: str) -> str:
@@ -249,12 +263,31 @@ class CommentTracker:
         if self.in_block_comment:
             if '*/' in stripped:
                 self.in_block_comment = False
+                # If there's code after */, don't skip the whole line
+                close_idx = stripped.index('*/') + 2
+                remainder = stripped[close_idx:].strip()
+                if remainder and '/*' in remainder:
+                    # New block comment opens after close
+                    self.in_block_comment = True
+                    return True
+                elif remainder:
+                    # Code after */ — don't skip this line
+                    return False
             return True
 
         if '/*' in stripped:
-            if '*/' not in stripped or stripped.index('/*') > stripped.index('*/'):
-                self.in_block_comment = True
-            return True
+            open_idx = stripped.index('/*')
+            # Only treat as comment line if /* starts at the beginning
+            # (no code before the comment that might contain secrets)
+            if open_idx == 0:
+                if '*/' not in stripped[2:]:
+                    self.in_block_comment = True
+                return True
+            else:
+                # Code exists before /* — mark block open but don't skip line
+                if '*/' not in stripped[open_idx + 2:]:
+                    self.in_block_comment = True
+                return False
 
         # Single-line comment prefixes
         if stripped.startswith('#'):  # Python, Ruby, Shell, YAML

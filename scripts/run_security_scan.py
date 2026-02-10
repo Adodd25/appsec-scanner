@@ -11,6 +11,7 @@ Comprehensive security scanning with advanced features:
 """
 
 import copy
+import math
 import subprocess
 import sys
 import json
@@ -19,7 +20,7 @@ import yaml
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, List, Any, Tuple, Callable
+from typing import Dict, List, Any, Tuple
 
 
 def deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
@@ -104,8 +105,6 @@ class SecurityScanner:
     
     def detect_project_type(self):
         """Detect what types of code/projects exist"""
-        import fnmatch
-
         project_info = {
             'python': False,
             'javascript': False,
@@ -125,10 +124,27 @@ class SecurityScanner:
                                 '.venv', 'dist', 'build', '.pytest_cache', '.mypy_cache',
                                 'coverage', 'htmlcov', '.tox', 'site-packages'}
 
+        def _matches_glob(path: Path, pattern: str) -> bool:
+            """Match a path against a glob pattern supporting ** syntax."""
+            # Extract the meaningful directory/file name from the pattern
+            # e.g., "**/node_modules/**" -> check if "node_modules" is in path parts
+            # e.g., "**/*.pyc" -> check if suffix matches
+            clean = pattern.strip().strip('/')
+            # Strip leading **/ and trailing /**
+            inner = clean.lstrip('*').lstrip('/').rstrip('*').rstrip('/')
+            if inner and '/' not in inner and '*' not in inner:
+                # Simple pattern like "**/node_modules/**" — check path parts
+                return inner in path.parts
+            # For more complex patterns, use PurePath.match which supports **
+            # on Python 3.12+; on older versions * matches across separators
+            try:
+                rel = path.relative_to(self.target_path)
+            except ValueError:
+                rel = path
+            return rel.match(clean)
+
         def should_include(path: Path) -> bool:
             """Check if path should be included based on exclude patterns"""
-            path_str = str(path)
-
             # Check default directory exclusions
             for part in path.parts:
                 if part in default_exclude_dirs:
@@ -136,18 +152,8 @@ class SecurityScanner:
 
             # Check config glob patterns
             for pattern in exclude_patterns:
-                # Convert glob pattern to work with fnmatch
-                # Handle patterns like "**/node_modules/**"
-                clean_pattern = pattern.strip()
-                if fnmatch.fnmatch(path_str, clean_pattern):
+                if _matches_glob(path, pattern):
                     return False
-                # Also check against relative path
-                try:
-                    rel_path = str(path.relative_to(self.target_path))
-                    if fnmatch.fnmatch(rel_path, clean_pattern):
-                        return False
-                except ValueError:
-                    pass
 
             return True
 
@@ -268,9 +274,12 @@ class SecurityScanner:
             self.results['all_vulnerabilities'].append(normalized)
     
     def _vulnerability_fingerprint(self, vuln: Dict) -> str:
-        """Create a unique fingerprint for a vulnerability to detect duplicates"""
-        # Fingerprint based on file, line, tool, and rule/title
-        return f"{vuln.get('file', '')}:{vuln.get('line', 0)}:{vuln.get('tool', '')}:{vuln.get('rule_id', vuln.get('title', ''))}"
+        """Create a unique fingerprint for a vulnerability to detect duplicates.
+
+        Deliberately excludes 'tool' so that the same issue found by both
+        Bandit and Semgrep at the same location is deduplicated.
+        """
+        return f"{vuln.get('file', '')}:{vuln.get('line', 0)}:{vuln.get('rule_id', vuln.get('title', ''))}"
 
     def deduplicate_vulnerabilities(self):
         """Remove duplicate vulnerabilities based on fingerprinting"""
@@ -554,6 +563,9 @@ class SecurityScanner:
         duration = time.time() - self.start_time
         self.results['scan_duration'] = f"{duration:.1f} seconds"
 
+        # Pre-compute risk score so reports use a single consistent value
+        self.results['risk_score'] = self.calculate_risk_score()
+
         return self.results
     
     def generate_reports(self):
@@ -629,8 +641,6 @@ class SecurityScanner:
         - Score approaches but never exceeds 100
         - Critical issues have outsized impact
         """
-        import math
-
         critical = self.results['critical_count']
         high = self.results['high_count']
         medium = self.results['medium_count']
@@ -698,78 +708,64 @@ class SecurityScanner:
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("Enhanced Application Security Scanner")
-        print("\nUsage: python run_security_scan.py <path> [options]")
-        print("\nOptions:")
-        print("  --config <file>      Path to configuration file")
-        print("  --skip-python        Skip Python security scan")
-        print("  --skip-javascript    Skip JavaScript security scan")
-        print("  --skip-secrets       Skip secret detection")
-        print("  --skip-dependencies  Skip dependency scan")
-        print("  --skip-semgrep       Skip Semgrep SAST scan")
-        print("  --format <formats>   Output formats (text,json,html,sarif)")
-        print("\nExamples:")
-        print("  python run_security_scan.py .")
-        print("  python run_security_scan.py /path/to/project --config .appsec-config.yml")
-        print("  python run_security_scan.py . --skip-secrets --format html,json")
-        sys.exit(1)
-    
-    target_path = sys.argv[1]
-    
-    # Parse command line options
-    config_path = None
-    skip_options = {}
-    output_formats = None
+    import argparse
 
-    i = 2
-    while i < len(sys.argv):
-        arg = sys.argv[i]
-        if arg == '--config' and i + 1 < len(sys.argv):
-            config_path = sys.argv[i + 1]
-            i += 2
-        elif arg == '--format' and i + 1 < len(sys.argv):
-            # Parse comma-separated formats (e.g., "html,json")
-            output_formats = [f.strip().lower() for f in sys.argv[i + 1].split(',')]
-            i += 2
-        elif arg == '--skip-python':
-            skip_options['python'] = False
-            i += 1
-        elif arg == '--skip-javascript':
-            skip_options['javascript'] = False
-            i += 1
-        elif arg == '--skip-secrets':
-            skip_options['secrets'] = False
-            i += 1
-        elif arg == '--skip-dependencies':
-            skip_options['dependencies'] = False
-            i += 1
-        elif arg == '--skip-semgrep':
-            skip_options['semgrep'] = False
-            i += 1
-        else:
-            i += 1
+    parser = argparse.ArgumentParser(
+        description="Enhanced Application Security Scanner",
+        epilog="Examples:\n"
+               "  python run_security_scan.py .\n"
+               "  python run_security_scan.py /path/to/project --config .appsec-config.yml\n"
+               "  python run_security_scan.py . --skip-secrets --format html,json\n",
+        formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("path", help="Path to file or directory to scan")
+    parser.add_argument("--config", dest="config", default=None,
+                        help="Path to configuration file")
+    parser.add_argument("--format", dest="formats", default=None,
+                        help="Output formats, comma-separated (text,json,html,sarif)")
+    parser.add_argument("--skip-python", action="store_true",
+                        help="Skip Python security scan")
+    parser.add_argument("--skip-javascript", action="store_true",
+                        help="Skip JavaScript security scan")
+    parser.add_argument("--skip-secrets", action="store_true",
+                        help="Skip secret detection")
+    parser.add_argument("--skip-dependencies", action="store_true",
+                        help="Skip dependency scan")
+    parser.add_argument("--skip-semgrep", action="store_true",
+                        help="Skip Semgrep SAST scan")
+
+    args = parser.parse_args()
 
     # Create scanner
-    scanner = SecurityScanner(target_path, config_path)
+    scanner = SecurityScanner(args.path, args.config)
 
     # Apply command line skip options
-    if skip_options:
-        scanner.config['scan'].update(skip_options)
+    skip_map = {
+        'python': args.skip_python,
+        'javascript': args.skip_javascript,
+        'secrets': args.skip_secrets,
+        'dependencies': args.skip_dependencies,
+        'semgrep': args.skip_semgrep,
+    }
+    for key, should_skip in skip_map.items():
+        if should_skip:
+            scanner.config['scan'][key] = False
 
     # Apply command line format options
-    if output_formats:
-        scanner.config['output']['formats'] = output_formats
-    
+    if args.formats:
+        scanner.config['output']['formats'] = [
+            f.strip().lower() for f in args.formats.split(',')
+        ]
+
     # Run comprehensive scan
     results = scanner.run_comprehensive_scan()
-    
+
     # Generate reports
     scanner.generate_reports()
-    
+
     # Print summary
     scanner.print_summary()
-    
+
     # Exit with appropriate code
     if scanner.should_fail_build():
         print("❌ Build failed due to security vulnerabilities")

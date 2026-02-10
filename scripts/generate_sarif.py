@@ -52,10 +52,13 @@ def generate_sarif_report(scan_results, output_path='security-results.sarif'):
         secret_vulns = scan_results.get('secrets', [])
 
     # Create a run for each scan tool that has results
+    # Tool versions from scan results (detected at runtime), fallback to "unknown"
+    tool_versions = scan_results.get('tool_versions', {})
+
     if python_vulns:
         sarif['runs'].append(create_tool_run(
             tool_name="Bandit",
-            tool_version="1.7.5",
+            tool_version=tool_versions.get('bandit', 'unknown'),
             vulnerabilities=python_vulns,
             target_path=target_path
         ))
@@ -63,7 +66,7 @@ def generate_sarif_report(scan_results, output_path='security-results.sarif'):
     if js_vulns:
         sarif['runs'].append(create_tool_run(
             tool_name="ESLint Security",
-            tool_version="1.0.0",
+            tool_version=tool_versions.get('eslint', 'unknown'),
             vulnerabilities=js_vulns,
             target_path=target_path
         ))
@@ -71,7 +74,7 @@ def generate_sarif_report(scan_results, output_path='security-results.sarif'):
     if secret_vulns:
         sarif['runs'].append(create_tool_run(
             tool_name="Secret Scanner",
-            tool_version="1.0.0",
+            tool_version=tool_versions.get('secret_scanner', 'unknown'),
             vulnerabilities=secret_vulns,
             target_path=target_path
         ))
@@ -79,7 +82,7 @@ def generate_sarif_report(scan_results, output_path='security-results.sarif'):
     if semgrep_vulns:
         sarif['runs'].append(create_tool_run(
             tool_name="Semgrep",
-            tool_version="1.0.0",
+            tool_version=tool_versions.get('semgrep', 'unknown'),
             vulnerabilities=semgrep_vulns,
             target_path=target_path
         ))
@@ -87,7 +90,7 @@ def generate_sarif_report(scan_results, output_path='security-results.sarif'):
     if pip_audit_vulns:
         sarif['runs'].append(create_tool_run(
             tool_name="pip-audit",
-            tool_version="1.0.0",
+            tool_version=tool_versions.get('pip_audit', 'unknown'),
             vulnerabilities=pip_audit_vulns,
             target_path=target_path
         ))
